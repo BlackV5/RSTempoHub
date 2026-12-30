@@ -1,0 +1,24 @@
+# ---- Rust 构建产物 ----
+/RSTempoHub/target/
+target/
+*.pdb
+*.rmeta
+*.rlib
+
+# ---- 构建输出（可由源码 + CI 重新生成，不纳入版本库）----
+/RSTempoHub.exe
+*.exe
+
+# ---- 原始安装包（第三方大文件，约 314 MB，不适合入库）----
+/edifier_tempohub_setup_*.exe
+
+# ---- 本地文档（不纳入公开仓库）----
+/ANALYSIS.md
+
+# ---- 本地工具 / IDE 目录 ----
+.vscode/
+.idea/
+.workbuddy/
+*.swp
+Thumbs.db
+Desktop.ini

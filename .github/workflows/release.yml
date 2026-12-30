@@ -1,0 +1,59 @@
+name: Release
+
+# 仅在推送 V* / v* 标签时触发：构建发布版并创建 GitHub Release
+on:
+  push:
+    tags:
+      - 'V*'
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: RSTempoHub
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: RSTempoHub -> target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('RSTempoHub/Cargo.lock') }}
+
+      - name: Run unit tests
+        run: cargo test --locked --all-targets
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Prepare release asset
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/RSTempoHub.exe dist/RSTempoHub.exe
+          sha256sum dist/RSTempoHub.exe > dist/RSTempoHub.exe.sha256
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            "dist/RSTempoHub.exe" \
+            "dist/RSTempoHub.exe.sha256" \
+            --title "RSTempoHub ${{ github.ref_name }}" \
+            --generate-notes

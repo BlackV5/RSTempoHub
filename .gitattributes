@@ -1,0 +1,15 @@
+# 统一换行符为 LF（Windows 下也避免 CRLF 噪声）
+* text=auto eol=lf
+
+*.rs   text eol=lf
+*.toml text eol=lf
+*.md   text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+
+# 二进制文件不做文本转换
+*.exe binary
+*.png binary
+*.ico binary
+*.dll binary
