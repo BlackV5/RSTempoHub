@@ -35,18 +35,22 @@ pub fn radio(p: &mut Painter<'_>, selected: bool, accent: Color) {
     }
 }
 
-/// 侧边栏顶部的应用图标：蓝紫渐变圆角方块 + 耳机图形。
+/// 侧边栏顶部的应用图标：白底圆角方块 + 黑色耳机图形。
 pub fn brand_logo(p: &mut Painter<'_>) {
     let (w, h) = p.size();
-    let accent = pal().accent;
-    let violet = pal().violet;
-    p.fill_gradient(
-        Rect::new(0.0, 0.0, w, h),
-        10.0,
-        GradientShape::Linear(135.0),
-        &[ColorStop::new(accent, 0.0), ColorStop::new(violet, 1.0)],
+    let r = (w.min(h) * 0.24).max(4.0);
+    p.rounded(Rect::new(0.0, 0.0, w, h), r, pal().border_light);
+    let bw = 1.25;
+    p.rounded(
+        Rect::new(bw, bw, (w - bw * 2.0).max(0.0), (h - bw * 2.0).max(0.0)),
+        (r - bw).max(0.0),
+        Color::hex(0xFFFFFF),
     );
-    p.icon(IconName::Headphones, Rect::new(w * 0.2, h * 0.2, w * 0.6, h * 0.6), Color::hex(0x0B1020));
+    p.icon(
+        IconName::Headphones,
+        Rect::new(w * 0.2, h * 0.2, w * 0.6, h * 0.6),
+        Color::hex(0x111111),
+    );
 }
 
 /// 迷你设备卡片里的徽标。
@@ -70,7 +74,6 @@ pub fn hero_orb(p: &mut Painter<'_>, t: f32) {
     let center = (w / 2.0, h / 2.0);
     let accent = pal().accent;
     let violet = pal().violet;
-    let cyan = pal().cyan;
 
     // 静止的细环
     p.circle(center, 46.0, 1.0, pal().border_light.alpha(0.7));
@@ -84,22 +87,17 @@ pub fn hero_orb(p: &mut Painter<'_>, t: f32) {
         p.circle(center, radius, 1.6, accent.alpha(alpha));
     }
 
-    // 中心渐变方块
+    // 中心白底圆角方块 + 黑色耳机（与应用图标一致）
     let s = 56.0;
-    p.fill_gradient(
+    p.rounded(
         Rect::new(center.0 - s / 2.0, center.1 - s / 2.0, s, s),
         17.0,
-        GradientShape::Linear(135.0 + (t * 12.0) % 20.0),
-        &[
-            ColorStop::new(cyan.mix(accent, 0.5), 0.0),
-            ColorStop::new(accent, 0.55),
-            ColorStop::new(violet, 1.0),
-        ],
+        Color::hex(0xFFFFFF),
     );
     p.icon(
         IconName::Headphones,
         Rect::new(center.0 - 15.0, center.1 - 15.0, 30.0, 30.0),
-        Color::hex(0x0B1020),
+        Color::hex(0x111111),
     );
     // 轨道上的小光点
     for k in 0..2 {
@@ -141,6 +139,77 @@ pub fn equalizer(p: &mut Painter<'_>, t: f32) {
         p.rounded(Rect::new(x, h - bh, bw, bh), bw / 2.0, color.alpha(0.92));
         // 顶端亮点
         p.circle((x + bw / 2.0, h - bh + 2.0), bw * 0.22, bw * 0.44, Color::hex(0xFFFFFF).alpha(0.55));
+    }
+}
+
+/// 扁平卡片上的单色声波条（轻量动效，用于音效页 / 概览页）。
+pub fn eq_bars(p: &mut Painter<'_>, t: f32, color: Color, phase: f32) {
+    let (w, h) = p.size();
+    if w < 30.0 || h < 12.0 {
+        return;
+    }
+    let n = 16usize;
+    let gap = 3.0;
+    let bw = ((w - gap * (n as f32 - 1.0)) / n as f32).max(2.5);
+    let floor = h * 0.16;
+    for i in 0..n {
+        let fi = i as f32;
+        let u = fi / (n as f32 - 1.0);
+        let env = 0.55 + 0.45 * (u * std::f32::consts::PI).sin();
+        let wave = 0.5
+            + 0.30 * (t * 2.4 + fi * 0.55 + phase).sin()
+            + 0.20 * (t * 3.7 + fi * 1.10 + phase * 0.7).sin();
+        let v = wave.clamp(0.05, 1.0) * env;
+        let bh = (floor + v * (h - floor - 4.0)).clamp(6.0, h);
+        let x = fi * (bw + gap);
+        p.rounded(Rect::new(x, h - bh, bw, bh), bw / 2.0, color.alpha(0.88));
+    }
+}
+
+/// 降噪页的扩散脉冲环 + 居中盾牌（简洁的主动降噪示意）。
+pub fn pulse_rings(p: &mut Painter<'_>, t: f32, color: Color) {
+    let (w, h) = p.size();
+    if w < 24.0 || h < 24.0 {
+        return;
+    }
+    let c = (w / 2.0, h / 2.0);
+    let rmax = (w.min(h) / 2.0) - 2.0;
+    p.circle(c, rmax * 0.92, 1.0, pal().border_light.alpha(0.8));
+    for k in 0..2 {
+        let phase = (t * 0.45 + k as f32 * 0.5).fract();
+        let r = rmax * (0.28 + phase * 0.64);
+        p.circle(c, r, 1.5, color.alpha((1.0 - phase) * 0.55));
+    }
+    p.circle(c, rmax * 0.30, rmax * 0.60, color.alpha(0.16));
+    p.icon(
+        IconName::ShieldCheck,
+        Rect::new(c.0 - rmax * 0.26, c.1 - rmax * 0.26, rmax * 0.52, rmax * 0.52),
+        color,
+    );
+}
+
+/// 场景页的轨道光点 + 中心星标（轻量动效）。
+pub fn scene_orbit(p: &mut Painter<'_>, t: f32, c1: Color, c2: Color) {
+    let (w, h) = p.size();
+    if w < 24.0 || h < 24.0 {
+        return;
+    }
+    let c = (w / 2.0, h / 2.0);
+    let rmax = (w.min(h) / 2.0) - 2.0;
+    p.circle(c, rmax * 0.72, 1.0, pal().border_light.alpha(0.8));
+    p.circle(c, rmax * 0.40, rmax * 0.80, pal().accent.alpha(0.14));
+    p.icon(
+        IconName::Sparkle,
+        Rect::new(c.0 - rmax * 0.26, c.1 - rmax * 0.26, rmax * 0.52, rmax * 0.52),
+        pal().accent,
+    );
+    for k in 0..3 {
+        let ang = t * 0.6 + k as f32 * std::f32::consts::TAU / 3.0;
+        let r = rmax * 0.72;
+        let px = c.0 + ang.cos() * r;
+        let py = c.1 + ang.sin() * r;
+        let col = if k % 2 == 0 { c1 } else { c2 };
+        p.circle((px, py), 3.0, 6.0, col);
     }
 }
 

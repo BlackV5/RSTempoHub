@@ -7,11 +7,12 @@ mod gfx;
 mod pages;
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use cpui::{App, Appearance, Color, CursorIcon, Gradient, IconName, Sizing, Style, Theme, Ui};
+use cpui::{App, Appearance, Color, CursorIcon, Gradient, IconName, Sizing, Style, Theme, Ui, Waker};
 
 use crate::catalog::{self, Caps};
 use crate::light_cfg::LightOption;
@@ -19,9 +20,10 @@ use crate::protocol::*;
 use crate::settings::{
     self, AncSetting, AppSettings, DeviceProfile, EqSetting, LightSetting, SceneSetting, UiTheme,
 };
+use crate::update::{self, ReleaseInfo};
 use crate::worker::{self, Event, UiCommand};
 
-pub const APP_VERSION: &str = "0.0.1";
+pub const APP_VERSION: &str = "0.0.2";
 
 // ---------------- 外观模式与调色板 ----------------
 //
@@ -125,13 +127,14 @@ const fn gc(from: u32, to: u32, border: u32) -> GradientColors {
     }
 }
 
+// 扁平化配色：中性底色 + 纯色卡片 + 低对比描边，不使用渐变。
 const DARK_PALETTE: Palette = Palette {
-    bg: rgb(0x0A0E1A),
-    sidebar: rgb(0x0D1322),
-    card: rgb(0x131A2C),
-    card_deep: rgb(0x0F1526),
-    border: rgb(0x222D47),
-    border_light: rgb(0x33415F),
+    bg: rgb(0x0B0D12),
+    sidebar: rgb(0x0E1117),
+    card: rgb(0x141821),
+    card_deep: rgb(0x10141C),
+    border: rgb(0x1F2633),
+    border_light: rgb(0x2C3648),
     text: rgb(0xE9EDF7),
     text_soft: rgb(0xC3CCE0),
     muted: rgb(0x8D98B3),
@@ -149,32 +152,32 @@ const DARK_PALETTE: Palette = Palette {
     danger_fg: rgb(0x1F0A0A),
     success_fg: rgb(0x06251B),
     warning_fg: rgb(0x2A1C02),
-    hover: rgb(0x18213A),
-    hover2: rgb(0x222E4C),
-    muted_bg: rgb(0x1A2338),
-    track: rgb(0x243049),
-    secondary: rgb(0x1C2740),
+    hover: rgb(0x1A2030),
+    hover2: rgb(0x222A3B),
+    muted_bg: rgb(0x1A202C),
+    track: rgb(0x232B3A),
+    secondary: rgb(0x1A202C),
     tooltip: rgb(0x1C2740),
     tooltip_fg: rgb(0xE9EDF7),
     switch_thumb_off: rgb(0x8D98B3),
-    hero: gc(0x1A2547, 0x0E1426, 0x2C3A63),
-    orb: gc(0x18213F, 0x0C1122, 0x2A3A66),
-    anc_hero: gc(0x172446, 0x101728, 0x2A3A66),
-    sound_hero: gc(0x1A2146, 0x101728, 0x2E3A6B),
-    scene_hero: gc(0x1E1B46, 0x101728, 0x36306B),
-    light_hero: gc(0x141D38, 0x0D1324, 0x2A3A66),
+    hero: gc(0x141821, 0x141821, 0x1F2633),
+    orb: gc(0x141821, 0x141821, 0x1F2633),
+    anc_hero: gc(0x141821, 0x141821, 0x1F2633),
+    sound_hero: gc(0x141821, 0x141821, 0x1F2633),
+    scene_hero: gc(0x141821, 0x141821, 0x1F2633),
+    light_hero: gc(0x141821, 0x141821, 0x1F2633),
 };
 
 const LIGHT_PALETTE: Palette = Palette {
-    bg: rgb(0xF1F4FA),
+    bg: rgb(0xF4F5F7),
     sidebar: rgb(0xFFFFFF),
     card: rgb(0xFFFFFF),
-    card_deep: rgb(0xF3F6FC),
-    border: rgb(0xDCE3EF),
-    border_light: rgb(0xBFCAE0),
-    text: rgb(0x18213A),
-    text_soft: rgb(0x3C4863),
-    muted: rgb(0x687590),
+    card_deep: rgb(0xF7F8FA),
+    border: rgb(0xE4E7EC),
+    border_light: rgb(0xCBD2DD),
+    text: rgb(0x111827),
+    text_soft: rgb(0x374151),
+    muted: rgb(0x6B7280),
     accent: rgb(0x5564E8),
     accent_hover: rgb(0x4453D6),
     accent_active: rgb(0x3A48C2),
@@ -189,20 +192,20 @@ const LIGHT_PALETTE: Palette = Palette {
     danger_fg: rgb(0xFFFFFF),
     success_fg: rgb(0xFFFFFF),
     warning_fg: rgb(0xFFFFFF),
-    hover: rgb(0xEDF1F9),
-    hover2: rgb(0xE0E7F4),
-    muted_bg: rgb(0xE9EEF7),
-    track: rgb(0xD7DEEB),
-    secondary: rgb(0xE8EDF6),
+    hover: rgb(0xF1F3F6),
+    hover2: rgb(0xE9EDF3),
+    muted_bg: rgb(0xEEF1F5),
+    track: rgb(0xE2E6ED),
+    secondary: rgb(0xEEF1F5),
     tooltip: rgb(0x1E2740),
     tooltip_fg: rgb(0xF3F5FB),
     switch_thumb_off: rgb(0xFFFFFF),
-    hero: gc(0xDFE8FF, 0xF8FAFF, 0xC4D2F4),
-    orb: gc(0xE2EAFF, 0xFFFFFF, 0xC7D4F2),
-    anc_hero: gc(0xDDEBFF, 0xF7FAFF, 0xC1D6F4),
-    sound_hero: gc(0xE5E4FF, 0xF9F9FF, 0xCBC8F2),
-    scene_hero: gc(0xEDE3FF, 0xF9F7FF, 0xD6C5F2),
-    light_hero: gc(0xE2EDFF, 0xF7F9FF, 0xC4D4F0),
+    hero: gc(0xFFFFFF, 0xFFFFFF, 0xE4E7EC),
+    orb: gc(0xFFFFFF, 0xFFFFFF, 0xE4E7EC),
+    anc_hero: gc(0xFFFFFF, 0xFFFFFF, 0xE4E7EC),
+    sound_hero: gc(0xFFFFFF, 0xFFFFFF, 0xE4E7EC),
+    scene_hero: gc(0xFFFFFF, 0xFFFFFF, 0xE4E7EC),
+    light_hero: gc(0xFFFFFF, 0xFFFFFF, 0xE4E7EC),
 };
 
 /// 当前生效的调色板。
@@ -525,10 +528,29 @@ fn min_dur(slot: &mut Option<Duration>, d: Duration) {
     });
 }
 
+/// 后台更新线程回传的消息。
+pub enum UpdateMsg {
+    CheckDone(Result<ReleaseInfo, String>),
+    Progress(u64, Option<u64>),
+    DownloadDone(Result<PathBuf, String>),
+}
+
+/// 设置页「软件更新」区域的界面状态。
+#[derive(Default)]
+pub struct UpdateUi {
+    pub checking: bool,
+    pub downloading: bool,
+    pub status: Option<String>,
+    pub error: Option<String>,
+    pub latest: Option<ReleaseInfo>,
+    pub progress: Option<(u64, Option<u64>)>,
+}
+
 pub struct RSTempoHubApp {
     cmd_tx: Sender<UiCommand>,
     evt_rx: Receiver<Event>,
     waker_set: bool,
+    waker: Option<Waker>,
 
     settings: AppSettings,
     settings_error: Option<String>,
@@ -548,12 +570,20 @@ pub struct RSTempoHubApp {
 
     /// 灯光页常驻调色面板的状态
     picker: controls::PickerState,
+    /// 颜色十六进制输入框
+    color_hex_input: String,
+    color_hex_dirty: bool,
+
+    update_tx: Sender<UpdateMsg>,
+    update_rx: Receiver<UpdateMsg>,
+    upd: UpdateUi,
 }
 
 impl RSTempoHubApp {
     pub fn new(startup: bool, demo: bool) -> RSTempoHubApp {
         let (cmd_tx, cmd_rx) = channel::<UiCommand>();
         let (evt_tx, evt_rx) = channel::<Event>();
+        let (update_tx, update_rx) = channel::<UpdateMsg>();
         worker::spawn(cmd_rx, evt_tx, demo);
         let settings = AppSettings::load();
         let autostart = settings::is_autostart_enabled();
@@ -561,6 +591,7 @@ impl RSTempoHubApp {
             cmd_tx,
             evt_rx,
             waker_set: false,
+            waker: None,
             settings,
             settings_error: None,
             autostart,
@@ -574,6 +605,11 @@ impl RSTempoHubApp {
             rename_dirty: false,
             rename_pending: None,
             picker: controls::PickerState::new(),
+            color_hex_input: String::new(),
+            color_hex_dirty: false,
+            update_tx,
+            update_rx,
+            upd: UpdateUi::default(),
         };
         if startup {
             app.push_toast(
@@ -1319,6 +1355,136 @@ impl RSTempoHubApp {
         );
     }
 
+    // ---------------- 自定义颜色 ----------------
+
+    pub fn save_custom_color(&mut self, r: u8, g: u8, b: u8) {
+        let hex = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
+        if self.settings.custom_colors.contains(&hex) {
+            self.toast_info("该颜色已在自定义颜色中", None);
+            return;
+        }
+        if self.settings.custom_colors.len() >= 24 {
+            self.toast_warning("自定义颜色已满", Some("最多保存 24 个，请先删除不需要的颜色。".into()));
+            return;
+        }
+        self.settings.custom_colors.push(hex);
+        self.save_settings();
+        self.toast_success("已保存自定义颜色", Some(format!("#{hex:06X}")));
+    }
+
+    pub fn remove_custom_color(&mut self, hex: u32) {
+        let before = self.settings.custom_colors.len();
+        self.settings.custom_colors.retain(|c| *c != hex);
+        if self.settings.custom_colors.len() != before {
+            self.save_settings();
+        }
+    }
+
+    // ---------------- 在线更新 ----------------
+
+    pub fn start_check_update(&mut self) {
+        if self.upd.checking || self.upd.downloading {
+            return;
+        }
+        self.upd.checking = true;
+        self.upd.error = None;
+        self.upd.latest = None;
+        self.upd.progress = None;
+        self.upd.status = Some("正在检查更新…".into());
+        let tx = self.update_tx.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let res = update::fetch_latest();
+            let _ = tx.send(UpdateMsg::CheckDone(res));
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
+    pub fn start_download_update(&mut self) {
+        if self.upd.checking || self.upd.downloading {
+            return;
+        }
+        let Some(info) = self.upd.latest.clone() else { return; };
+        self.save_settings();
+        self.upd.downloading = true;
+        self.upd.error = None;
+        self.upd.progress = Some((0, None));
+        self.upd.status = Some(format!("正在下载 {}…", info.exe_name));
+        let mirror = self.settings.update_mirror.clone();
+        let custom = self.settings.custom_mirror.clone();
+        let tx = self.update_tx.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let res = update::download_release(&info, &mirror, &custom, |done, total| {
+                let _ = tx.send(UpdateMsg::Progress(done, total));
+                if let Some(w) = &waker {
+                    w.wake();
+                }
+            });
+            let _ = tx.send(UpdateMsg::DownloadDone(res));
+            if let Some(w) = waker {
+                w.wake();
+            }
+        });
+    }
+
+    fn process_update_msgs(&mut self) {
+        loop {
+            match self.update_rx.try_recv() {
+                Ok(UpdateMsg::CheckDone(res)) => {
+                    self.upd.checking = false;
+                    match res {
+                        Ok(info) => {
+                            if update::is_newer(&info.version, APP_VERSION) {
+                                self.upd.status = Some(format!("发现新版本 {}", info.tag));
+                                self.upd.latest = Some(info);
+                            } else {
+                                self.upd.status = Some(format!("当前已是最新版本（v{APP_VERSION}）"));
+                                self.upd.latest = None;
+                            }
+                        }
+                        Err(e) => {
+                            self.upd.status = Some("检查更新失败".into());
+                            self.upd.error = Some(e.clone());
+                            self.toast_warning("检查更新失败", Some(e));
+                        }
+                    }
+                }
+                Ok(UpdateMsg::Progress(done, total)) => {
+                    self.upd.progress = Some((done, total));
+                }
+                Ok(UpdateMsg::DownloadDone(res)) => {
+                    self.upd.downloading = false;
+                    match res {
+                        Ok(path) => {
+                            self.upd.status = Some("下载完成，正在替换并重启…".into());
+                            match update::apply_and_restart(&path) {
+                                Ok(()) => {
+                                    // 新版本已启动，退出当前进程
+                                    std::process::exit(0);
+                                }
+                                Err(e) => {
+                                    self.upd.status = Some("自动替换失败".into());
+                                    self.upd.error = Some(e.clone());
+                                    self.toast_warning("更新失败", Some(e));
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            self.upd.status = Some("下载更新失败".into());
+                            self.upd.error = Some(e.clone());
+                            self.toast_warning("下载更新失败", Some(e));
+                        }
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
     pub fn set_auto_apply(&mut self, enabled: bool) {
         self.settings.auto_apply = enabled;
         self.save_settings();
@@ -1455,7 +1621,7 @@ impl RSTempoHubApp {
             Page::Sound => ("音效模式", "切换设备内置的均衡器（EQ）预设"),
             Page::Scene => ("场景模式", "针对音乐、游戏与影音场景优化声音表现"),
             Page::Light => ("灯光效果", "选择灯效，并自定义颜色、亮度与速度"),
-            Page::Settings => ("设置", "开机自启动、自动恢复、设备名称与配置文件管理"),
+            Page::Settings => ("设置", "开机自启动、自动恢复、软件更新与配置文件管理"),
         }
     }
 
@@ -1480,7 +1646,8 @@ impl RSTempoHubApp {
                 let items = self.nav_items();
                 for (page, label, icon, sub) in items {
                     let active = self.page == page;
-                    let bg = if active { pal().accent.alpha(0.16) } else { Color::hex(0).alpha(0.0) };
+                    // 未选中项使用与侧边栏一致的不透明底色，避免 hover 过渡时透出黑框
+                    let bg = if active { pal().accent.alpha(0.16) } else { pal().sidebar };
                     let resp = ui
                         .container(
                             Style::row()
@@ -1532,7 +1699,7 @@ impl RSTempoHubApp {
                     let _ = ui.container(Style::default().w(8).h(8).rounded(9999).bg(dot));
                     ui.text(text).text_size(11.5).text_color(pal().muted);
                 });
-                ui.text(format!("RSTempoHub v{APP_VERSION} · Rust + CPUI"))
+                ui.text(format!("RSTempoHub v{APP_VERSION}"))
                     .text_size(10.5)
                     .text_color(pal().muted.alpha(0.75));
             });
@@ -1592,12 +1759,9 @@ impl RSTempoHubApp {
 
     fn render_header(&mut self, ui: &mut Ui<'_>) {
         let t = ui.theme();
-        let (title, subtitle) = self.header_text(self.page);
-        ui.row().w_fill().px(28).py(16).items_center().justify_between().gap(16).children(|ui| {
-            ui.column().gap(2).children(|ui| {
-                ui.text(title).text_size(24.0).font_semibold().text_color(pal().text);
-                ui.text(subtitle).text_size(12.5).text_color(pal().muted);
-            });
+        let (title, _) = self.header_text(self.page);
+        ui.row().w_fill().px(26).py(14).items_center().justify_between().gap(16).children(|ui| {
+            ui.text(title).text_size(21.0).font_semibold().text_color(pal().text);
             ui.row().items_center().gap(10).children(|ui| {
                 // 连接状态胶囊
                 let (dot, label, pill_bg, text_color) = match &self.conn {
@@ -1690,6 +1854,7 @@ fn parse_light_reply(light: &mut LightState, p: &[u8]) {
 impl App for RSTempoHubApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let now = Instant::now();
+        self.waker = Some(ui.waker());
         if !self.waker_set {
             let _ = self.cmd_tx.send(UiCommand::SetWaker(ui.waker()));
             self.waker_set = true;
@@ -1698,6 +1863,7 @@ impl App for RSTempoHubApp {
 
         // 1) 处理后台事件 → 2) 定时恢复 → 3) 重试 → 4) 防抖下发
         self.process_events(now);
+        self.process_update_msgs();
         self.tick_restore(now);
         self.tick_pending(now);
         self.tick_debounce(now);
@@ -1768,12 +1934,23 @@ impl App for RSTempoHubApp {
         if let Some(at) = deb {
             min_dur(&mut schedule, at.saturating_duration_since(now).max(Duration::from_millis(20)));
         }
-        let animate = self.conn.is_none()
-            || (self.conn.is_some() && matches!(self.page, Page::Overview | Page::Light));
+        // 轻量动效：仅当前可见页面按 ~60fps 刷新，其余页面不产生额外开销
+        let animated_page = matches!(
+            self.page,
+            Page::Overview | Page::Anc | Page::Sound | Page::Scene | Page::Light
+        );
+        let animate = if self.conn.is_none() {
+            self.page == Page::Overview
+        } else {
+            animated_page
+        };
         if animate {
-            min_dur(&mut schedule, Duration::from_millis(50));
+            min_dur(&mut schedule, Duration::from_millis(16));
         }
         if self.scanning && self.conn.is_none() {
+            min_dur(&mut schedule, Duration::from_millis(120));
+        }
+        if self.upd.checking || self.upd.downloading {
             min_dur(&mut schedule, Duration::from_millis(120));
         }
         if let Some(d) = schedule {

@@ -336,6 +336,85 @@ pub fn hue_bar(ui: &mut Ui, state: &mut PickerState, height: f32) -> bool {
     changed
 }
 
+/// 解析颜色文本：支持 `#RRGGBB`、`RRGGBB` 以及 3 位缩写 `#RGB`。
+pub fn parse_hex_color(text: &str) -> Option<(u8, u8, u8)> {
+    let t = text.trim().trim_start_matches('#').trim();
+    let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let bytes = t.as_bytes();
+    match bytes.len() {
+        6 => {
+            let r = digit(bytes[0])? * 16 + digit(bytes[1])?;
+            let g = digit(bytes[2])? * 16 + digit(bytes[3])?;
+            let b = digit(bytes[4])? * 16 + digit(bytes[5])?;
+            Some((r, g, b))
+        }
+        3 => {
+            let r = digit(bytes[0])? * 17;
+            let g = digit(bytes[1])? * 17;
+            let b = digit(bytes[2])? * 17;
+            Some((r, g, b))
+        }
+        _ => None,
+    }
+}
+
+/// 自定义颜色色块：点击选择，右侧小 × 删除。返回 (是否被选择, 是否被删除)。
+pub fn custom_swatch(ui: &mut Ui, hex: u32, selected: bool) -> (bool, bool) {
+    let fill = Color::hex(hex);
+    let ring = if selected { pal().text } else { pal().border_light };
+    let luma = 0.299 * fill.r + 0.587 * fill.g + 0.114 * fill.b;
+    let check_color = if luma > 0.6 { Color::hex(0x101828) } else { Color::hex(0xFFFFFF) };
+    let mut clicked = false;
+    let mut removed = false;
+    ui.row().items_center().gap(1).children(|ui| {
+        let resp = ui
+            .container(
+                Style::default()
+                    .w(28)
+                    .h(28)
+                    .rounded(9999)
+                    .bg(fill)
+                    .border(if selected { 2.5 } else { 1.0 }, ring)
+                    .items_center()
+                    .justify_center(),
+            )
+            .hover(|s| s.border(2.5, pal().text))
+            .children_with_response(|ui| {
+                if selected {
+                    ui.icon(IconName::Check).size(13.0).text_color(check_color);
+                }
+            })
+            .1;
+        if resp.hovered() {
+            ui.set_cursor(CursorIcon::Pointer);
+        }
+        if resp.clicked() {
+            clicked = true;
+        }
+        let del = ui
+            .container(
+                Style::default()
+                    .w(18)
+                    .h(18)
+                    .rounded(9999)
+                    .items_center()
+                    .justify_center(),
+            )
+            .hover(|s| s.bg(pal().danger.alpha(0.16)))
+            .children_with_response(|ui| {
+                ui.icon(IconName::Close).size(11.0).text_color(pal().muted);
+            })
+            .1;
+        if del.hovered() {
+            ui.set_cursor(CursorIcon::Pointer);
+        }
+        if del.clicked() {
+            removed = true;
+        }
+    });
+    (clicked, removed)
+}
+
 /// 预设色圆形色块，常驻显示；选中时显示对勾。返回是否被点击。
 pub fn preset_swatch(ui: &mut Ui, hex: u32, selected: bool) -> bool {
     let fill = Color::hex(hex);
@@ -399,6 +478,16 @@ mod tests {
         assert_eq!(hsv_to_rgb(360.0, 1.0, 1.0), (255, 0, 0));
         assert_eq!(hsv_to_rgb(0.0, 0.0, 0.0), (0, 0, 0));
         assert_eq!(hsv_to_rgb(0.0, 0.0, 1.0), (255, 255, 255));
+    }
+
+    #[test]
+    fn parse_hex_color_formats() {
+        assert_eq!(parse_hex_color("#FF66C4"), Some((255, 102, 196)));
+        assert_eq!(parse_hex_color("ff66c4"), Some((255, 102, 196)));
+        assert_eq!(parse_hex_color("  #abc "), Some((170, 187, 204)));
+        assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(parse_hex_color("xyzxyz"), None);
+        assert_eq!(parse_hex_color(""), None);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 name: Release
 
-# 仅在推送 V* / v* 标签时触发：构建发布版并创建 GitHub Release
+# 仅在推送 V* / v* 标签时触发：构建发布版、读取 CHANGELOG 变更记录并创建 GitHub Release
 on:
   push:
     tags:
@@ -17,9 +17,6 @@ jobs:
   release:
     name: Build & Publish Release
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: RSTempoHub
 
     steps:
       - name: Checkout
@@ -35,25 +32,47 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('RSTempoHub/Cargo.lock') }}
 
       - name: Run unit tests
+        working-directory: RSTempoHub
         run: cargo test --locked --all-targets
 
       - name: Build release binary
+        working-directory: RSTempoHub
         run: cargo build --release --locked
 
       - name: Prepare release asset
         shell: bash
         run: |
+          set -e
+          TAG="${GITHUB_REF_NAME}"
           mkdir -p dist
-          cp target/release/RSTempoHub.exe dist/RSTempoHub.exe
-          sha256sum dist/RSTempoHub.exe > dist/RSTempoHub.exe.sha256
+          cp RSTempoHub/target/release/RSTempoHub.exe "dist/RSTempoHub_${TAG}.exe"
+          sha256sum "dist/RSTempoHub_${TAG}.exe" > "dist/RSTempoHub_${TAG}.exe.sha256"
+          ls -l dist
+
+      - name: Extract changelog for release notes
+        shell: bash
+        run: |
+          set -e
+          TAG="${GITHUB_REF_NAME}"
+          awk -v tag="$TAG" '
+            index($0, "## " tag) == 1 { found = 1; next }
+            found && substr($0, 1, 3) == "## " { exit }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+          if [ ! -s release_notes.md ]; then
+            echo "变更记录见仓库提交历史。" > release_notes.md
+          fi
+          cat release_notes.md
 
       - name: Create GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" \
-            "dist/RSTempoHub.exe" \
-            "dist/RSTempoHub.exe.sha256" \
-            --title "RSTempoHub ${{ github.ref_name }}" \
-            --generate-notes
+          set -e
+          TAG="${GITHUB_REF_NAME}"
+          gh release create "$TAG" \
+            "dist/RSTempoHub_${TAG}.exe" \
+            "dist/RSTempoHub_${TAG}.exe.sha256" \
+            --title "RSTempoHub ${TAG}" \
+            --notes-file release_notes.md

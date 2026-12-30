@@ -108,6 +108,10 @@ pub enum UiTheme {
     Light,
 }
 
+fn default_mirror() -> String {
+    "direct".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     /// 界面外观模式
@@ -118,6 +122,15 @@ pub struct AppSettings {
     pub auto_apply: bool,
     #[serde(default)]
     pub profiles: BTreeMap<String, DeviceProfile>,
+    /// 灯光页保存的自定义颜色（0xRRGGBB），显示在预设颜色下方
+    #[serde(default)]
+    pub custom_colors: Vec<u32>,
+    /// 更新下载源：direct / ghfast / gh-proxy / ghproxy / custom
+    #[serde(default = "default_mirror")]
+    pub update_mirror: String,
+    /// 自定义更新镜像源地址（可包含 {url} 占位符）
+    #[serde(default)]
+    pub custom_mirror: String,
 }
 
 impl Default for AppSettings {
@@ -126,6 +139,9 @@ impl Default for AppSettings {
             theme: UiTheme::Dark,
             auto_apply: true,
             profiles: BTreeMap::new(),
+            custom_colors: Vec::new(),
+            update_mirror: default_mirror(),
+            custom_mirror: String::new(),
         }
     }
 }
