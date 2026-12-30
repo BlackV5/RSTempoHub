@@ -158,4 +158,7 @@ cargo build --release # 产物：target\release\RSTempoHub.exe
 
 ---
 
-> RSTempoHub 为独立开发的第三方工具，与漫步者（EDIFIER）官方无关。
+## 声明
+
+- 本项目为**个人学习与研究用途**而开发，与漫步者（EDIFIER）官方无关。
+- 请勿将本项目用于任何商业用途；因使用本项目产生的一切后果由使用者自行承担。
