@@ -1351,7 +1351,7 @@ impl RSTempoHubApp {
                                     .text_size(10.5)
                                     .text_color(pal().muted)
                                     .mono()
-                                    .truncate();
+                                    .truncate_middle();
                             });
                             if ui.button("删除").small().ghost().icon(IconName::Trash).clicked() {
                                 to_delete = Some(key.clone());
@@ -1430,23 +1430,39 @@ impl RSTempoHubApp {
                     let _ = std::process::Command::new("explorer").arg(&dir).spawn();
                 }
             });
-            ui.text(settings::settings_path().display().to_string())
-                .text_size(10.5)
-                .text_color(pal().muted)
-                .mono()
-                .truncate();
+            let path_text = settings::settings_path().display().to_string();
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.text(path_text.as_str())
+                    .text_size(10.5)
+                    .text_color(pal().muted)
+                    .mono()
+                    .truncate_middle()
+                    .w_fill();
+                // CPUI 0.5.0：点击复制路径，复制成功后图标短暂变为对勾
+                ui.copy_button(path_text.as_str()).small();
+            });
             if let Some(err) = &self.settings_error {
                 ui.text(format!("保存配置失败：{err}")).text_size(11.5).text_color(pal().danger);
             }
             ui.separator();
+            let build_info = format!(
+                "RSTempoHub v{APP_VERSION}\n界面框架: CPUI {CPUI_VERSION}\nRust: {RUST_VERSION}\n系统: Windows x64"
+            );
             ui.row().w_fill().items_center().gap(12).children(|ui| {
                 let _ = ui.canvas(36, 36).paint(|p| gfx::brand_logo(p));
-                ui.column().gap(1).children(|ui| {
-                    ui.text(format!("RSTempoHub v{APP_VERSION}")).text_size(13.0).font_semibold().text_color(pal().text_soft);
+                ui.column().gap(1).w_fill().children(|ui| {
+                    ui.text(format!("RSTempoHub v{APP_VERSION}")).text_size(13.5).font_semibold().text_color(pal().text_soft);
                     ui.text("仅用于个人学习与研究，与 EDIFIER 官方无关")
                         .text_size(11.0)
                         .text_color(pal().muted);
                 });
+                ui.copy_button(build_info).small();
+            });
+            // 框架与工具链版本标签：一眼可见，与 README 的版本记录对应
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                pill(ui, &format!("CPUI {CPUI_VERSION}"), pal().accent);
+                pill(ui, &format!("Rust {RUST_VERSION}"), pal().cyan);
+                pill(ui, "Windows x64", pal().violet);
             });
         });
     }

@@ -26,7 +26,11 @@ use crate::tray::{self, TrayCmd, TrayHandle, TrayState};
 use crate::update::{self, ReleaseInfo};
 use crate::worker::{self, Event, UiCommand};
 
-pub const APP_VERSION: &str = "0.0.3";
+pub const APP_VERSION: &str = "0.0.4";
+/// 构建时锁定的界面框架 CPUI 版本（由 build.rs 从 Cargo.lock 读取）。
+pub const CPUI_VERSION: &str = env!("CPUI_VERSION");
+/// 构建时使用的 Rust 工具链版本（由 build.rs 调用 rustc --version 获取）。
+pub const RUST_VERSION: &str = env!("RUST_VERSION");
 
 // ---------------- 外观模式与调色板 ----------------
 //

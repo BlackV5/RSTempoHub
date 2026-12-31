@@ -32,7 +32,9 @@ fn main() {
         .min_size(980.0, 660.0)
         .centered()
         .themes(ui::build_theme(settings::UiTheme::Light), ui::build_theme(settings::UiTheme::Dark))
-        .appearance(mode.appearance());
+        .appearance(mode.appearance())
+        // 窗口失焦时暂停加载类动画，减少后台占用（CPUI 0.5.0 新能力）
+        .pause_loading_when_unfocused(true);
     // 白底黑色耳机图标（与 exe 图标资源一致）
     if let Ok(icon) = Bitmap::from_png(include_bytes!("../assets/icon.png")) {
         options = options.icon(icon);
@@ -52,5 +54,12 @@ mod tests {
         let bmp = icon.unwrap();
         let (w, h) = bmp.size();
         println!("icon size: {w}x{h}");
+    }
+
+    #[test]
+    fn build_versions_embedded() {
+        println!("CPUI {} / Rust {}", crate::ui::CPUI_VERSION, crate::ui::RUST_VERSION);
+        assert_eq!(crate::ui::CPUI_VERSION, "0.5.0");
+        assert!(!crate::ui::RUST_VERSION.is_empty() && crate::ui::RUST_VERSION != "unknown");
     }
 }

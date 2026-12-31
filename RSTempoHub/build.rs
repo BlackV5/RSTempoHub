@@ -6,9 +6,13 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=Cargo.lock");
+    println!("cargo:rerun-if-env-changed=RUSTC");
+    emit_versions();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -19,6 +23,46 @@ fn main() {
     let obj_path = out_dir.join("icon_res.o");
     fs::write(&obj_path, obj).expect("写入图标资源目标文件失败");
     println!("cargo:rustc-link-arg={}", obj_path.display());
+}
+
+/// 把构建时使用的 Rust 工具链版本与 CPUI 版本写入编译环境变量，
+/// 供「关于」页与「复制版本信息」展示（与 README 的版本记录保持一致）。
+fn emit_versions() {
+    // Rust：从 `rustc --version` 取版本号，例如 "rustc 1.99.1 (hash date)" -> "1.99.1"
+    let rustc = env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    let mut rust_ver = String::from("unknown");
+    if let Ok(out) = Command::new(&rustc).arg("--version").output() {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut parts = text.split_whitespace();
+            let _ = parts.next();
+            if let Some(v) = parts.next() {
+                rust_ver = v.to_string();
+            }
+        }
+    }
+    println!("cargo:rustc-env=RUST_VERSION={rust_ver}");
+
+    // CPUI：从 Cargo.lock 读取实际锁定的 cpui 版本，避免与 Cargo.toml 手写值不一致
+    let mut cpui_ver = String::from("0.5.0");
+    if let Ok(lock) = fs::read_to_string("Cargo.lock") {
+        let mut lines = lock.lines();
+        while let Some(line) = lines.next() {
+            if line.trim() == "name = \"cpui\"" {
+                for l in lines.by_ref().take(3) {
+                    let t = l.trim();
+                    if let Some(rest) = t.strip_prefix("version = \"") {
+                        if let Some(v) = rest.strip_suffix('"') {
+                            cpui_ver = v.to_string();
+                        }
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+    }
+    println!("cargo:rustc-env=CPUI_VERSION={cpui_ver}");
 }
 
 fn align4(v: usize) -> usize {
