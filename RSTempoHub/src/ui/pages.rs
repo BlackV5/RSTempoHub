@@ -1616,6 +1616,48 @@ impl RSTempoHubApp {
                     {
                         self.save_custom_color(cur.0, cur.1, cur.2);
                     }
+                    // 管理已保存的自定义颜色：点击色块应用，点击 × 删除
+                    if !self.settings.custom_colors.is_empty() {
+                        let custom_colors = self.settings.custom_colors.clone();
+                        let manage = ui
+                            .button("")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Palette)
+                            .icon_only()
+                            .tooltip("管理自定义颜色")
+                            .response();
+                        let _ = ui.popover(&manage).w(228.0).align(Align::End).children(|ui| {
+                            ui.column().w_fill().gap(8).children(|ui| {
+                                ui.text(format!("自定义颜色（{}）", custom_colors.len()))
+                                    .text_size(12.0)
+                                    .font_medium()
+                                    .text_color(pal().muted);
+                                ui.flow().w_fill().gap_x(8).gap_y(8).children(|ui| {
+                                    for &hex in &custom_colors {
+                                        let (pr, pg, pb) = (
+                                            ((hex >> 16) & 0xFF) as u8,
+                                            ((hex >> 8) & 0xFF) as u8,
+                                            (hex & 0xFF) as u8,
+                                        );
+                                        let selected = cur == (pr, pg, pb);
+                                        let (clicked, removed) = controls::custom_swatch(ui, hex, selected);
+                                        if clicked {
+                                            self.update_light_group(now, move |grp| {
+                                                grp.r = pr;
+                                                grp.g = pg;
+                                                grp.b = pb;
+                                            });
+                                        }
+                                        if removed {
+                                            self.remove_custom_color(hex);
+                                        }
+                                    }
+                                });
+                                ui.text("点击色块应用，点击 × 删除").text_size(10.5).text_color(pal().muted);
+                            });
+                        });
+                    }
                 }
             });
 

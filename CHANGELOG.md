@@ -1,5 +1,13 @@
 # 更新日志
 
+## V0.0.6
+
+### 新增
+- 极简控制页灯光卡片新增自定义颜色管理：取色器旁新增「管理自定义颜色」按钮，弹出面板列出已保存的自定义颜色，点击色块即可应用，点击 × 删除。
+
+### 修复
+- 修复内置 `gh-proxy` 下载镜像源不可用的问题：镜像前缀改为 `https://gh-proxy.org/`，下载时把 Release 中 exe 的原始地址整体拼在其后（如 `https://gh-proxy.org/https://github.com/BlackV5/RSTempoHub/releases/download/V0.0.5/RSTempoHub_V0.0.5.exe`）。
+
 ## V0.0.5
 
 ### 新增

@@ -27,7 +27,7 @@ use crate::tray::{self, TrayCmd, TrayHandle, TrayState};
 use crate::update::{self, ReleaseInfo};
 use crate::worker::{self, Event, UiCommand};
 
-pub const APP_VERSION: &str = "0.0.5";
+pub const APP_VERSION: &str = "0.0.6";
 /// 开源协议名称（与仓库根目录 LICENSE 一致）。
 pub const LICENSE_NAME: &str = "GPL-3.0";
 /// 构建时锁定的界面框架 CPUI 版本（由 build.rs 从 Cargo.lock 读取）。

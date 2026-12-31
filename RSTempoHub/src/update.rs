@@ -18,7 +18,7 @@ pub const API_LATEST: &str = "https://api.github.com/repos/BlackV5/RSTempoHub/re
 pub const MIRRORS: &[(&str, &str)] = &[
     ("direct", "GitHub 直连"),
     ("ghfast", "ghfast.top 镜像"),
-    ("gh-proxy", "gh-proxy.com 镜像"),
+    ("gh-proxy", "gh-proxy.org 镜像"),
     ("ghproxy", "ghproxy.net 镜像"),
     ("custom", "自定义镜像源"),
 ];
@@ -30,7 +30,7 @@ pub fn mirror_url(mirror_id: &str, custom: &str, original: &str) -> String {
     let custom = custom.trim();
     match mirror_id {
         "ghfast" => format!("https://ghfast.top/{original}"),
-        "gh-proxy" => format!("https://gh-proxy.com/{original}"),
+        "gh-proxy" => format!("https://gh-proxy.org/{original}"),
         "ghproxy" => format!("https://ghproxy.net/{original}"),
         "custom" if !custom.is_empty() => {
             if custom.contains("{url}") {
@@ -501,6 +501,13 @@ mod tests {
         let orig = "https://github.com/BlackV5/RSTempoHub/releases/download/V0.0.2/RSTempoHub_V0.0.2.exe";
         assert_eq!(mirror_url("direct", "", orig), orig);
         assert_eq!(mirror_url("ghfast", "", orig), format!("https://ghfast.top/{orig}"));
+        assert_eq!(mirror_url("gh-proxy", "", orig), format!("https://gh-proxy.org/{orig}"));
+        // 镜像源把 Release 中 exe 的原始下载链接整体作为前缀后的路径
+        let exe = "https://github.com/BlackV5/RSTempoHub/releases/download/V0.0.5/RSTempoHub_V0.0.5.exe";
+        assert_eq!(
+            mirror_url("gh-proxy", "", exe),
+            "https://gh-proxy.org/https://github.com/BlackV5/RSTempoHub/releases/download/V0.0.5/RSTempoHub_V0.0.5.exe"
+        );
         assert_eq!(
             mirror_url("custom", "https://mirror.example/", orig),
             format!("https://mirror.example/{orig}")

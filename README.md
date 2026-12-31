@@ -163,7 +163,7 @@ RSTempoHub.exe --startup --demo # 在演示模式下验证“启动即恢复”
 
 | 组件 | 版本 | 说明 |
 | --- | --- | --- |
-| RSTempoHub | `0.0.5` | 当前应用版本 |
+| RSTempoHub | `0.0.6` | 当前应用版本 |
 | CPUI | `0.5.0` | 界面框架（`cpui` / `cpui-icons`），要求 Rust `1.89+` |
 | Rust | `1.99.1` | 构建与验证使用的工具链（`rustc 1.99.1` / `cargo 1.99.1`） |
 | windows-sys | `0.61` | Win32 API 绑定 |
