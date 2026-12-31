@@ -13,7 +13,8 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use cpui::{
-    App, AppControl, Appearance, Color, CursorIcon, Gradient, IconName, Sizing, Style, Theme, Ui, Waker, Window,
+    App, AppControl, Appearance, Color, CursorIcon, Frame, Gradient, IconName, Motion, Rect, Sizing, Style, Theme,
+    Ui, Waker, Window,
 };
 
 use crate::catalog::{self, Caps};
@@ -26,7 +27,9 @@ use crate::tray::{self, TrayCmd, TrayHandle, TrayState};
 use crate::update::{self, ReleaseInfo};
 use crate::worker::{self, Event, UiCommand};
 
-pub const APP_VERSION: &str = "0.0.4";
+pub const APP_VERSION: &str = "0.0.5";
+/// 开源协议名称（与仓库根目录 LICENSE 一致）。
+pub const LICENSE_NAME: &str = "GPL-3.0";
 /// 构建时锁定的界面框架 CPUI 版本（由 build.rs 从 Cargo.lock 读取）。
 pub const CPUI_VERSION: &str = env!("CPUI_VERSION");
 /// 构建时使用的 Rust 工具链版本（由 build.rs 调用 rustc --version 获取）。
@@ -299,6 +302,8 @@ impl UiTheme {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
     Overview,
+    /// 极简控制页：音量、降噪、音效、场景、灯光与蓝牙名称集中在同一页直接控制
+    Control,
     Anc,
     Sound,
     Scene,
@@ -523,6 +528,8 @@ pub struct ToastMsg {
     pub title: String,
     pub desc: Option<String>,
     pub tone: ToastTone,
+    /// 同一组提示共用一个逻辑位置：新提示出现前先关闭同组上一条，保证文字始终是最新的。
+    pub group: String,
 }
 
 const QUERY_RETRY: Duration = Duration::from_millis(350);
@@ -567,9 +574,23 @@ pub struct RSTempoHubApp {
     conn: Option<DeviceRuntime>,
 
     page: Page,
+    /// 上一帧的页面，用于检测页面切换并触发过渡动画
+    last_page: Page,
+    /// 页面切换动画的方向翻转标记（每次切页翻转一次，驱动 CPUI 动画从 0→1 重新开始）
+    page_anim_flip: bool,
     pending: HashMap<u16, Pending>,
     debounce: Debounce,
     toasts: Vec<ToastMsg>,
+    /// 每条提示的唯一编号（CPUI toast key），避免复用旧 key 时被压在栈底不更新
+    toast_seq: u64,
+    /// 提示分组 → 最近一次展示的编号
+    toast_groups: HashMap<String, u64>,
+    /// 动效时钟起点（`App::paint` 中计算动画时间）
+    anim_start: Instant,
+    /// 灯光页预览参数快照：(r, g, b, 亮度 0..1, 速度 0..1)
+    anim_light: (u8, u8, u8, f32, f32),
+    /// 极简控制页设备卡片的电量百分比快照（电量进度环）
+    anim_battery: u8,
 
     rename_input: String,
     rename_dirty: bool,
@@ -616,9 +637,16 @@ impl RSTempoHubApp {
             scanning: true,
             conn: None,
             page: Page::Overview,
+            last_page: Page::Overview,
+            page_anim_flip: false,
             pending: HashMap::new(),
             debounce: Debounce::default(),
             toasts: Vec::new(),
+            toast_seq: 0,
+            toast_groups: HashMap::new(),
+            anim_start: Instant::now(),
+            anim_light: (124, 108, 255, 0.55, 0.3),
+            anim_battery: 0,
             rename_input: String::new(),
             rename_dirty: false,
             rename_pending: None,
@@ -647,7 +675,26 @@ impl RSTempoHubApp {
     // ---------------- 提示消息 ----------------
 
     pub fn push_toast(&mut self, title: impl Into<String>, desc: Option<String>, tone: ToastTone) {
-        self.toasts.push(ToastMsg { title: title.into(), desc, tone });
+        let title = title.into();
+        let group = title.clone();
+        self.toasts.push(ToastMsg { title, desc, tone, group });
+    }
+
+    /// 同一分组（如同一设置开关）的提示会互相替换：新的提示先关闭上一条再弹出，
+    /// 多次切换时右下角文字始终随最新状态变化。
+    pub fn push_toast_in(
+        &mut self,
+        group: &str,
+        title: impl Into<String>,
+        desc: Option<String>,
+        tone: ToastTone,
+    ) {
+        self.toasts.push(ToastMsg {
+            title: title.into(),
+            desc,
+            tone,
+            group: group.to_string(),
+        });
     }
 
     pub fn toast_success(&mut self, title: impl Into<String>, desc: Option<String>) {
@@ -1375,9 +1422,38 @@ impl RSTempoHubApp {
         self.settings.theme_chosen = true;
         self.save_settings();
         if changed {
-            self.toast_success(
+            self.push_toast_in(
+                "setting:theme",
                 format!("已切换到{}", mode.label()),
                 Some("外观设置已保存，下次启动会自动沿用。".into()),
+                ToastTone::Success,
+            );
+        }
+    }
+
+    /// 切换「标准分页 / 极简控制页」模式：极简模式下把设备全部控制集中到同一页。
+    /// 切换后直接跳到对应页面，由页面过渡动画完成顺滑切换。
+    pub fn set_compact_mode(&mut self, compact: bool) {
+        if self.settings.compact_control == compact {
+            return;
+        }
+        self.settings.compact_control = compact;
+        self.save_settings();
+        if compact {
+            self.page = if self.conn.is_some() { Page::Control } else { Page::Overview };
+            self.push_toast_in(
+                "setting:compact_control",
+                "已开启极简控制页",
+                Some("音量、降噪、音效、场景与灯光集中在同一页直接控制。".into()),
+                ToastTone::Info,
+            );
+        } else {
+            self.page = Page::Overview;
+            self.push_toast_in(
+                "setting:compact_control",
+                "已切换为标准页面",
+                Some("恢复概览、降噪、音效、场景、灯光分页布局。".into()),
+                ToastTone::Info,
             );
         }
     }
@@ -1387,9 +1463,19 @@ impl RSTempoHubApp {
         self.settings.close_to_minimize = enabled;
         self.save_settings();
         if enabled {
-            self.toast_info("关闭后进入后台", Some("窗口会隐藏到系统托盘并在后台继续运行，可从托盘重新打开或退出。".into()));
+            self.push_toast_in(
+                "setting:close_to_minimize",
+                "关闭后进入后台",
+                Some("窗口会隐藏到系统托盘并在后台继续运行，可从托盘重新打开或退出。".into()),
+                ToastTone::Info,
+            );
         } else {
-            self.toast_info("关闭后将退出程序", Some("点击窗口关闭按钮会直接结束 RSTempoHub。".into()));
+            self.push_toast_in(
+                "setting:close_to_minimize",
+                "关闭后将退出程序",
+                Some("点击窗口关闭按钮会直接结束 RSTempoHub。".into()),
+                ToastTone::Info,
+            );
         }
     }
 
@@ -1527,9 +1613,19 @@ impl RSTempoHubApp {
         self.settings.auto_apply = enabled;
         self.save_settings();
         if enabled {
-            self.toast_success("已开启自动应用", Some("每次连接设备后将自动恢复上次保存的调节项。".into()));
+            self.push_toast_in(
+                "setting:auto_apply",
+                "已开启自动应用",
+                Some("每次连接设备后将自动恢复上次保存的调节项。".into()),
+                ToastTone::Success,
+            );
         } else {
-            self.toast_info("已关闭自动应用", Some("之后连接设备时不会自动修改设备设置。".into()));
+            self.push_toast_in(
+                "setting:auto_apply",
+                "已关闭自动应用",
+                Some("之后连接设备时不会自动修改设备设置。".into()),
+                ToastTone::Info,
+            );
         }
     }
 
@@ -1538,12 +1634,14 @@ impl RSTempoHubApp {
             Ok(()) => {
                 self.autostart = settings::is_autostart_enabled();
                 if enabled {
-                    self.toast_success(
+                    self.push_toast_in(
+                        "setting:autostart",
                         "已开启开机自启动",
                         Some("下次登录 Windows 时会自动启动，并恢复上次保存的调节项。".into()),
+                        ToastTone::Success,
                     );
                 } else {
-                    self.toast_info("已关闭开机自启动", None);
+                    self.push_toast_in("setting:autostart", "已关闭开机自启动", None, ToastTone::Info);
                 }
             }
             Err(e) => {
@@ -1664,6 +1762,7 @@ impl RSTempoHubApp {
         };
         match p {
             Page::Overview | Page::Settings => true,
+            Page::Control => self.settings.compact_control,
             Page::Anc => rt.caps.as_ref().map(|c| c.denoise_mode).unwrap_or(false),
             Page::Sound => !catalog::eq_options(rt.eq_type()).is_empty(),
             Page::Scene => rt.scene_known && rt.scene_type != 0,
@@ -1673,6 +1772,12 @@ impl RSTempoHubApp {
 
     fn nav_items(&self) -> Vec<(Page, &'static str, IconName, Option<String>)> {
         let mut items: Vec<(Page, &'static str, IconName, Option<String>)> = Vec::new();
+        // 极简模式：已连接时只保留一个「控制」页，设备全部控制在其中直接调整
+        if self.settings.compact_control && self.conn.is_some() {
+            items.push((Page::Control, "控制", IconName::Modules, None));
+            items.push((Page::Settings, "设置", IconName::Settings, None));
+            return items;
+        }
         items.push((Page::Overview, "概览", IconName::Home, None));
         if let Some(rt) = &self.conn {
             if self.page_available(Page::Anc) {
@@ -1704,8 +1809,22 @@ impl RSTempoHubApp {
     }
 
     fn ensure_page_valid(&mut self) {
-        if !self.page_available(self.page) {
+        let compact = self.settings.compact_control;
+        let connected = self.conn.is_some();
+        if compact {
+            // 极简模式：已连接时设备控制类页面统一落到「控制」页；未连接时回到概览
+            match self.page {
+                Page::Overview | Page::Anc | Page::Sound | Page::Scene | Page::Light if connected => {
+                    self.page = Page::Control;
+                }
+                Page::Control if !connected => self.page = Page::Overview,
+                _ => {}
+            }
+        } else if self.page == Page::Control {
             self.page = Page::Overview;
+        }
+        if !self.page_available(self.page) {
+            self.page = if compact && connected { Page::Control } else { Page::Overview };
         }
     }
 
@@ -1718,6 +1837,7 @@ impl RSTempoHubApp {
                     ("概览", "查看设备状态，并快速调整最常用的设置")
                 }
             }
+            Page::Control => ("极简控制", "音量、降噪、音效、场景与灯光，一页直接控制"),
             Page::Anc => ("降噪控制", "选择降噪模式，或在环境声中调节通透级别"),
             Page::Sound => ("音效模式", "切换设备内置的均衡器（EQ）预设"),
             Page::Scene => ("场景模式", "针对音乐、游戏与影音场景优化声音表现"),
@@ -1741,6 +1861,26 @@ impl RSTempoHubApp {
 
             // 迷你设备卡片
             self.render_sidebar_device(ui);
+
+            // 页面模式切换：标准分页 / 极简控制页（在左侧控制栏直接切换）
+            ui.column().w_fill().gap(5).children(|ui| {
+                let mut compact = self.settings.compact_control;
+                let changed = ui
+                    .segmented(&mut compact)
+                    .small()
+                    .w_fill()
+                    .aria_label("页面模式")
+                    .children(|group| {
+                        group.item(false, "标准").icon(IconName::Modules);
+                        group.item(true, "极简").icon(IconName::List);
+                    });
+                if changed {
+                    self.set_compact_mode(compact);
+                }
+                ui.text(if compact { "设备全部控制集中在一页" } else { "按功能分页显示" })
+                    .text_size(10.5)
+                    .text_color(pal().muted);
+            });
 
             // 导航
             ui.column().w_fill().gap(4).mt(2).children(|ui| {
@@ -1990,6 +2130,19 @@ impl App for RSTempoHubApp {
             ui.set_appearance(want_theme.appearance());
         }
 
+        // 页面 / 模式切换过渡：检测到页面变化时翻转动画方向，内容淡入并轻微上移。
+        // 使用 CPUI 原生 animate_with 驱动，动画结束后自动停止请求帧。
+        if self.page != self.last_page {
+            self.last_page = self.page;
+            self.page_anim_flip = !self.page_anim_flip;
+        }
+        let k = ui.animate_with(
+            "page_switch",
+            if self.page_anim_flip { 1.0 } else { 0.0 },
+            Motion::new(0.22).ease_out(),
+        );
+        let enter = if self.page_anim_flip { k } else { 1.0 - k };
+
         // 侧边栏 + 主区域
         let root = ui.theme();
         ui.row().w_fill().h_fill().bg(pal().bg).children(|ui| {
@@ -1999,24 +2152,39 @@ impl App for RSTempoHubApp {
                 self.render_header(ui);
                 ui.separator();
                 ui.scroll().w_fill().h_fill().children(|ui| {
-                    ui.column().w_fill().p(26).gap(18).children(|ui| {
-                        match self.page {
-                            Page::Overview => self.page_overview(ui, now),
-                            Page::Anc => self.page_anc(ui, now),
-                            Page::Sound => self.page_sound(ui, now),
-                            Page::Scene => self.page_scene(ui, now),
-                            Page::Light => self.page_light(ui, now),
-                            Page::Settings => self.page_settings(ui, now),
-                        }
-                    });
+                    // 极简控制页信息密度高，收紧内边距，尽量一屏显示全部控制项
+                    let compact_page = self.page == Page::Control;
+                    ui.column()
+                        .w_fill()
+                        .p(if compact_page { 18.0 } else { 26.0 })
+                        .gap(if compact_page { 10.0 } else { 18.0 })
+                        .opacity(enter.clamp(0.0, 1.0))
+                        .offset(0.0, (1.0 - enter) * 10.0)
+                        .children(|ui| {
+                            match self.page {
+                                Page::Overview => self.page_overview(ui, now),
+                                Page::Control => self.page_control(ui, now),
+                                Page::Anc => self.page_anc(ui, now),
+                                Page::Sound => self.page_sound(ui, now),
+                                Page::Scene => self.page_scene(ui, now),
+                                Page::Light => self.page_light(ui, now),
+                                Page::Settings => self.page_settings(ui, now),
+                            }
+                        });
                 });
             });
         });
 
-        // 队列中的提示（每条只弹出一次；相同标题会刷新已存在的 toast）
+        // 队列中的提示：每条使用独立 key，并先关闭同组上一条，
+        // 保证多次切换时最新提示始终位于最前、文字随最新状态变化。
         let toasts = std::mem::take(&mut self.toasts);
         for msg in toasts {
-            let mut toast = ui.toast(msg.title.as_str());
+            let id = self.toast_seq;
+            self.toast_seq = self.toast_seq.wrapping_add(1);
+            if let Some(prev) = self.toast_groups.insert(msg.group.clone(), id) {
+                ui.close_toast(prev);
+            }
+            let mut toast = ui.toast(msg.title.as_str()).key(id);
             if let Some(d) = &msg.desc {
                 toast = toast.description(d.as_str());
             }
@@ -2050,19 +2218,8 @@ impl App for RSTempoHubApp {
         if let Some(at) = deb {
             min_dur(&mut schedule, at.saturating_duration_since(now).max(Duration::from_millis(20)));
         }
-        // 轻量动效：仅当前可见页面按 ~60fps 刷新，其余页面不产生额外开销
-        let animated_page = matches!(
-            self.page,
-            Page::Overview | Page::Anc | Page::Sound | Page::Scene | Page::Light
-        );
-        let animate = if self.conn.is_none() {
-            self.page == Page::Overview
-        } else {
-            animated_page
-        };
-        if animate {
-            min_dur(&mut schedule, Duration::from_millis(16));
-        }
+        // 页面动效由 CPUI 0.5.0 的 animated 自定义区域自行驱动（只重绘动画区域，不重新执行 ui()），
+        // 这里不再按 60fps 请求整帧重绘。
         if self.scanning && self.conn.is_none() {
             min_dur(&mut schedule, Duration::from_millis(120));
         }
@@ -2071,6 +2228,25 @@ impl App for RSTempoHubApp {
         }
         if let Some(d) = schedule {
             ui.request_repaint_after(d);
+        }
+    }
+
+    /// CPUI 0.5.0 原生动画：只重绘 `animated()` 自定义区域，不重新执行整个 `ui()`。
+    fn paint(&mut self, tag: u32, frame: &mut Frame<'_>, rect: Rect) {
+        let t = self.anim_start.elapsed().as_secs_f32();
+        match tag {
+            gfx::ANIM_EQUALIZER => gfx::equalizer(frame, rect, t),
+            gfx::ANIM_HERO_ORB => gfx::hero_orb(frame, rect, t),
+            gfx::ANIM_PULSE_RINGS => gfx::pulse_rings(frame, rect, t, pal().cyan),
+            gfx::ANIM_EQ_BARS => gfx::eq_bars(frame, rect, t, pal().accent, 0.0),
+            gfx::ANIM_SCENE_ORBIT => gfx::scene_orbit(frame, rect, t, pal().violet, pal().cyan),
+            gfx::ANIM_LIGHT_PREVIEW => {
+                let (r, g, b, bri, spd) = self.anim_light;
+                gfx::light_preview(frame, rect, t, r, g, b, bri, spd);
+            }
+            gfx::ANIM_COMPACT_WAVE => gfx::compact_wave(frame, rect, t),
+            gfx::ANIM_BATTERY_RING => gfx::battery_ring(frame, rect, self.anim_battery),
+            _ => {}
         }
     }
 

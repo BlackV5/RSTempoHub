@@ -1,7 +1,8 @@
 [package]
 name = "rstempohub"
-version = "0.0.4"
+version = "0.0.5"
 edition = "2021"
+license = "GPL-3.0-only"
 description = "RSTempoHub - Edifier TempoHub replacement (Rust + CPUI)"
 
 [[bin]]

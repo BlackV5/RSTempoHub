@@ -137,6 +137,12 @@ pub struct AppSettings {
     /// 自定义更新镜像源地址（可包含 {url} 占位符）
     #[serde(default)]
     pub custom_mirror: String,
+    /// 极简控制页：把音量、降噪、音效、场景与灯光集中到同一页直接控制（false 为分页标准布局）
+    #[serde(default)]
+    pub compact_control: bool,
+    /// 极简控制页各模块的排列顺序（模块 id 列表，如 ["volume", "anc", "sound", ...]）
+    #[serde(default)]
+    pub compact_order: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -150,6 +156,8 @@ impl Default for AppSettings {
             custom_colors: Vec::new(),
             update_mirror: default_mirror(),
             custom_mirror: String::new(),
+            compact_control: false,
+            compact_order: Vec::new(),
         }
     }
 }

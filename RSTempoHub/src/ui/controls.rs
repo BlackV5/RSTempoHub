@@ -23,6 +23,8 @@ pub struct SliderLook {
 pub const SLIDER_MD: SliderLook = SliderLook { height: 36.0, thumb: 22.0, track: 10.0 };
 /// 大号滑块：54 px 命中高度、30 px 滑块、14 px 轨道（用于音量等需要醒目操作的场景）。
 pub const SLIDER_LG: SliderLook = SliderLook { height: 54.0, thumb: 30.0, track: 14.0 };
+/// 小号滑块：24 px 命中高度、14 px 滑块、6 px 轨道（用于极简控制页的紧凑行内）。
+pub const SLIDER_SM: SliderLook = SliderLook { height: 24.0, thumb: 14.0, track: 6.0 };
 
 /// 自绘大号滑块。按下轨道任意位置立即跳到对应值，按住可继续拖动；松手后停止。
 ///
