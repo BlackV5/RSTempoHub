@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use cpui::{App, Appearance, Color, CursorIcon, Gradient, IconName, Sizing, Style, Theme, Ui, Waker};
+use cpui::{
+    App, AppControl, Appearance, Color, CursorIcon, Gradient, IconName, Sizing, Style, Theme, Ui, Waker, Window,
+};
 
 use crate::catalog::{self, Caps};
 use crate::light_cfg::LightOption;
@@ -20,10 +22,11 @@ use crate::protocol::*;
 use crate::settings::{
     self, AncSetting, AppSettings, DeviceProfile, EqSetting, LightSetting, SceneSetting, UiTheme,
 };
+use crate::tray::{self, TrayCmd, TrayHandle, TrayState};
 use crate::update::{self, ReleaseInfo};
 use crate::worker::{self, Event, UiCommand};
 
-pub const APP_VERSION: &str = "0.0.2";
+pub const APP_VERSION: &str = "0.0.3";
 
 // ---------------- 外观模式与调色板 ----------------
 //
@@ -577,6 +580,17 @@ pub struct RSTempoHubApp {
     update_tx: Sender<UpdateMsg>,
     update_rx: Receiver<UpdateMsg>,
     upd: UpdateUi,
+
+    /// 开机自启动启动时，首帧渲染后立即最小化到任务栏
+    start_minimized: bool,
+    /// 系统托盘图标（音量滑动条 / 场景按钮快捷面板）
+    tray: Option<TrayHandle>,
+    /// 上次同步到托盘的状态签名，避免每帧重建面板状态
+    tray_sig: Option<(bool, u16, bool, u8, u8, bool, u8, u8, bool, bool)>,
+    /// 请求在下一轮后台更新中隐藏主窗口（点击关闭按钮且设置为后台运行时）
+    pending_hide: bool,
+    /// 是否已显式设置过主窗口图标
+    icon_applied: bool,
 }
 
 impl RSTempoHubApp {
@@ -610,6 +624,11 @@ impl RSTempoHubApp {
             update_tx,
             update_rx,
             upd: UpdateUi::default(),
+            start_minimized: startup,
+            tray: None,
+            tray_sig: None,
+            pending_hide: false,
+            icon_applied: false,
         };
         if startup {
             app.push_toast(
@@ -1344,15 +1363,30 @@ impl RSTempoHubApp {
 
     /// 切换明亮 / 黑暗模式并立即保存；实际换肤在下一帧 `ui()` 开头生效。
     pub fn set_theme_mode(&mut self, mode: UiTheme) {
-        if self.settings.theme == mode {
-            return;
+        let changed = self.settings.theme != mode;
+        if changed {
+            self.settings.theme = mode;
         }
-        self.settings.theme = mode;
+        // 无论是否切换都记为「用户主动选择过」，之后启动沿用该模式
+        self.settings.theme_chosen = true;
         self.save_settings();
-        self.toast_success(
-            format!("已切换到{}", mode.label()),
-            Some("外观设置已保存，下次启动会自动沿用。".into()),
-        );
+        if changed {
+            self.toast_success(
+                format!("已切换到{}", mode.label()),
+                Some("外观设置已保存，下次启动会自动沿用。".into()),
+            );
+        }
+    }
+
+    /// 设置点击窗口关闭按钮时的行为：true = 隐藏到托盘并在后台运行，false = 直接退出程序。
+    pub fn set_close_to_minimize(&mut self, enabled: bool) {
+        self.settings.close_to_minimize = enabled;
+        self.save_settings();
+        if enabled {
+            self.toast_info("关闭后进入后台", Some("窗口会隐藏到系统托盘并在后台继续运行，可从托盘重新打开或退出。".into()));
+        } else {
+            self.toast_info("关闭后将退出程序", Some("点击窗口关闭按钮会直接结束 RSTempoHub。".into()));
+        }
     }
 
     // ---------------- 自定义颜色 ----------------
@@ -1529,6 +1563,69 @@ impl RSTempoHubApp {
         }
     }
 
+    // ---------------- 系统托盘 ----------------
+
+    /// 把当前设备状态同步到托盘菜单（仅在状态变化时更新）。
+    fn sync_tray(&mut self) {
+        let Some(tray) = &self.tray else { return; };
+        let dark = matches!(self.settings.theme, UiTheme::Dark);
+        let sig = match &self.conn {
+            None => (false, 0u16, false, 0u8, 0u8, dark, 0u8, 0u8, false, false),
+            Some(rt) => (
+                true,
+                rt.pid,
+                rt.volume_known,
+                rt.volume_cur,
+                rt.volume_max,
+                dark,
+                rt.scene_type,
+                rt.scene_index,
+                rt.scene_known,
+                rt.caps.as_ref().map(|c| c.volume).unwrap_or(false),
+            ),
+        };
+        if self.tray_sig == Some(sig) {
+            return;
+        }
+        self.tray_sig = Some(sig);
+        let mut st = TrayState::default();
+        st.dark = dark;
+        if let Some(rt) = &self.conn {
+            st.connected = true;
+            st.product = rt.product.clone();
+            st.show_volume = rt.volume_known || rt.caps.as_ref().map(|c| c.volume).unwrap_or(false);
+            st.volume = rt.volume_cur as i32;
+            st.volume_max = rt.volume_max.max(1) as i32;
+            if rt.scene_known && rt.scene_type != 0 {
+                st.scene = catalog::scene_options(rt.scene_type)
+                    .iter()
+                    .map(|o| (o.index, o.label.to_string()))
+                    .collect();
+                st.scene_index = Some(rt.scene_index);
+            }
+        }
+        tray.set_state(st);
+    }
+
+    /// 托盘菜单调节音量：立即下发，不等待界面防抖（最小化时没有 UI 帧）。
+    fn tray_set_volume(&mut self, target: i32, now: Instant) {
+        self.set_volume(target, now);
+        self.debounce.volume_at = None;
+        let payload = self
+            .conn
+            .as_ref()
+            .filter(|rt| rt.volume_known)
+            .map(|rt| vec![rt.volume_cur.min(rt.volume_max.max(1))]);
+        if let Some(payload) = payload {
+            self.send_set(
+                CM_VOLUME_SET,
+                payload,
+                now,
+                Some(("调节音量失败", "设备未响应该操作，请检查连接后重试。")),
+            );
+        }
+    }
+
     pub fn submit_rename(&mut self, now: Instant) {
         let Some(rt) = self.conn.clone() else { return; };
         let limit = match &rt.caps {
@@ -1700,7 +1797,7 @@ impl RSTempoHubApp {
                     ui.text(text).text_size(11.5).text_color(pal().muted);
                 });
                 ui.text(format!("RSTempoHub v{APP_VERSION}"))
-                    .text_size(10.5)
+                    .text_size(11.5)
                     .text_color(pal().muted.alpha(0.75));
             });
         });
@@ -1861,6 +1958,18 @@ impl App for RSTempoHubApp {
         }
         ui.set_toast_position(cpui::ToastPosition::BottomRight);
 
+        // 开机自启动：首帧绘制完成后直接最小化到任务栏（程序保持运行）
+        if self.start_minimized {
+            self.start_minimized = false;
+            ui.minimize_window();
+        }
+
+        // 首帧把 exe 内嵌的白底黑耳机图标设置到主窗口，确保标题栏与任务栏图标统一
+        if !self.icon_applied {
+            self.icon_applied = true;
+            tray::apply_window_icon();
+        }
+
         // 1) 处理后台事件 → 2) 定时恢复 → 3) 重试 → 4) 防抖下发
         self.process_events(now);
         self.process_update_msgs();
@@ -1916,6 +2025,9 @@ impl App for RSTempoHubApp {
             drop(toast);
         }
 
+        // 同步托盘菜单状态（音量 / 音效）
+        self.sync_tray();
+
         // 调度下一帧重绘
         let mut schedule: Option<Duration> = None;
         if self.conn.as_ref().is_some_and(|r| !r.restore_done) {
@@ -1955,6 +2067,52 @@ impl App for RSTempoHubApp {
         }
         if let Some(d) = schedule {
             ui.request_repaint_after(d);
+        }
+    }
+
+    fn update(&mut self, app: &mut AppControl<'_>) {
+        let now = Instant::now();
+        if self.pending_hide {
+            self.pending_hide = false;
+            // 隐藏主窗口：从任务栏移除并退到后台，仅保留系统托盘图标，进程继续运行
+            app.hide_window(Window::MAIN);
+        }
+        if self.tray.is_none() {
+            self.tray = tray::spawn(app.waker());
+            self.tray_sig = None;
+        }
+        if let Some(tray) = &self.tray {
+            for cmd in tray.poll() {
+                match cmd {
+                    TrayCmd::Open => app.focus_window(Window::MAIN),
+                    TrayCmd::Volume(v) => self.tray_set_volume(v, now),
+                    TrayCmd::Scene(i) => self.choose_scene(i, now),
+                    TrayCmd::Quit => app.quit(),
+                }
+            }
+        }
+        // Windows 上窗口最小化后不再执行 `ui()`，这里继续驱动设备状态与防抖下发，
+        // 保证托盘调节音量 / 音效、自动恢复、自动重连在最小化时仍然生效。
+        self.process_events(now);
+        self.tick_restore(now);
+        self.tick_pending(now);
+        self.tick_debounce(now);
+        self.sync_tray();
+        if app.windows().is_empty() {
+            app.quit();
+        }
+    }
+
+    fn close_requested(&mut self, window: Window) -> bool {
+        if window == Window::MAIN && self.settings.close_to_minimize {
+            // 拦截关闭：进入后台（隐藏主窗口，托盘仍在），不退出程序
+            self.pending_hide = true;
+            if let Some(w) = &self.waker {
+                w.wake();
+            }
+            false
+        } else {
+            true
         }
     }
 }

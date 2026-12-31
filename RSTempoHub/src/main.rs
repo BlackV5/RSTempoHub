@@ -7,6 +7,7 @@ mod hid;
 mod light_cfg;
 mod protocol;
 mod settings;
+mod tray;
 mod ui;
 mod update;
 mod worker;
@@ -26,7 +27,7 @@ fn main() {
     let mode = settings.theme;
     ui::set_active_theme(mode);
 
-    let mut options = Options::new("RSTempoHub · EDIFIER 控制中心")
+    let mut options = Options::new(tray::MAIN_WINDOW_TITLE)
         .size(1120.0, 740.0)
         .min_size(980.0, 660.0)
         .centered()
@@ -39,5 +40,17 @@ fn main() {
 
     if let Err(e) = cpui::run(options, ui::RSTempoHubApp::new(startup, demo)) {
         eprintln!("RSTempoHub 启动失败: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn window_icon_png_loads() {
+        let icon = cpui::Bitmap::from_png(include_bytes!("../assets/icon.png"));
+        assert!(icon.is_ok(), "window icon png should load: {:?}", icon.err());
+        let bmp = icon.unwrap();
+        let (w, h) = bmp.size();
+        println!("icon size: {w}x{h}");
     }
 }

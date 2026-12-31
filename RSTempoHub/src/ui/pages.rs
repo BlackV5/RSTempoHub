@@ -230,7 +230,31 @@ impl RSTempoHubApp {
                         ui.text(n.as_str()).text_size(12.0).text_color(pal().muted).truncate();
                     }
                 });
-                ui.text(rt.product.as_str()).text_size(26.0).font_bold().text_color(pal().text);
+                ui.row().items_center().gap(10).children(|ui| {
+                    ui.text(rt.product.as_str()).text_size(26.0).font_bold().text_color(pal().text);
+                    // 自动恢复状态徽标：绿色=开启，红色=关闭（开关只在设置页）
+                    let auto_on = self.settings.auto_apply;
+                    let (fg, bg, bd) = if auto_on {
+                        (pal().success, pal().success.alpha(0.14), pal().success.alpha(0.45))
+                    } else {
+                        (pal().danger, pal().danger.alpha(0.14), pal().danger.alpha(0.45))
+                    };
+                    ui.container(
+                        Style::row()
+                            .items_center()
+                            .rounded(9999)
+                            .bg(bg)
+                            .border(1.0, bd)
+                            .px(10)
+                            .py(4),
+                    )
+                    .children(|ui| {
+                        ui.text(format!("自动恢复 {}", if auto_on { "已开启" } else { "已关闭" }))
+                            .text_size(11.5)
+                            .font_medium()
+                            .text_color(fg);
+                    });
+                });
                 let mut meta: Vec<String> = Vec::new();
                 if let Some(v) = &rt.version {
                     meta.push(format!("固件 {v}"));
@@ -450,36 +474,6 @@ impl RSTempoHubApp {
             });
         }
 
-        // ---- 自动恢复开关 ----
-        let count = self
-            .settings
-            .profiles
-            .get(&rt.profile_key)
-            .map(|p| p.saved_count())
-            .unwrap_or(0);
-        ui.container(
-            Style::row()
-                .w_fill()
-                .rounded(14)
-                .bg(pal().card)
-                .border(1.0, t.border)
-                .p(16)
-                .gap(12)
-                .items_center(),
-        )
-        .children(|ui| {
-            let _ = ui.canvas(34, 34).paint(|p| gfx::icon_tile(p, IconName::RotateCcw, pal().success));
-            ui.text("自动恢复").text_size(14.5).font_semibold().text_color(pal().text);
-            if count > 0 {
-                pill(ui, &format!("已保存 {count} 项"), pal().success);
-            }
-            let _ = ui.container(Style::default().w_fill());
-            let mut auto = self.settings.auto_apply;
-            let label = if auto { "已开启" } else { "已关闭" };
-            if ui.switch(&mut auto, label).changed() {
-                self.set_auto_apply(auto);
-            }
-        });
     }
 
     fn overview_disconnected(&mut self, ui: &mut Ui<'_>) {
@@ -1127,8 +1121,8 @@ impl RSTempoHubApp {
                     let selected = self.settings.theme == mode;
                     let accent = if selected { pal().accent } else { pal().muted };
                     let resp = option_card(ui, &t, selected, pal().accent, |ui| {
-                        ui.row().w_fill().items_center().gap(10).children(|ui| {
-                            let _ = ui.canvas(32, 32).paint(move |p| gfx::icon_tile(p, icon, accent));
+                        ui.row().w_fill().items_center().gap(12).children(|ui| {
+                            let _ = ui.canvas(36, 36).paint(move |p| gfx::icon_tile(p, icon, accent));
                             ui.text(label)
                                 .text_size(14.5)
                                 .font_semibold()
@@ -1170,14 +1164,38 @@ impl RSTempoHubApp {
                     self.set_auto_apply(on);
                 }
             });
+            ui.separator();
+            setting_row(ui, IconName::Close, pal().violet, "后台运行", None, |ui| {
+                let mut on = self.settings.close_to_minimize;
+                let label = if on { "已开启" } else { "已关闭" };
+                if ui.switch(&mut on, label).changed() {
+                    self.set_close_to_minimize(on);
+                }
+            });
         });
 
         // ---- 软件更新 ----
         page_card(ui, |ui| {
-            ui.row().w_fill().items_center().gap(10).children(|ui| {
-                let _ = ui.canvas(32, 32).paint(|p| gfx::icon_tile(p, IconName::Download, pal().accent));
+            ui.row().w_fill().items_center().gap(12).children(|ui| {
+                let _ = ui.canvas(36, 36).paint(|p| gfx::icon_tile(p, IconName::Download, pal().accent));
                 ui.text("软件更新").text_size(14.5).font_semibold().text_color(pal().text);
-                pill(ui, &format!("v{APP_VERSION}"), pal().muted);
+                // 版本号放大并用强调色，一眼可见
+                ui.container(
+                    Style::row()
+                        .items_center()
+                        .rounded(9999)
+                        .bg(pal().accent.alpha(0.12))
+                        .border(1.0, pal().accent.alpha(0.35))
+                        .px(11)
+                        .py(4),
+                )
+                .children(|ui| {
+                    ui.text(format!("v{APP_VERSION}"))
+                        .text_size(15.0)
+                        .font_semibold()
+                        .text_color(pal().accent)
+                        .tabular_nums(true);
+                });
                 let _ = ui.container(Style::default().w_fill());
                 if ui
                     .button("检查更新")
@@ -1317,7 +1335,7 @@ impl RSTempoHubApp {
                         .px(12)
                         .py(8)
                         .children(|ui| {
-                            let _ = ui.canvas(28, 28).paint(|p| gfx::icon_tile(p, IconName::Headphones, pal().accent));
+                            let _ = ui.canvas(36, 36).paint(|p| gfx::icon_tile(p, IconName::Headphones, pal().accent));
                             ui.column().gap(1).w_fill().children(|ui| {
                                 ui.row().items_center().gap(6).children(|ui| {
                                     ui.text(title.as_str())
@@ -1421,8 +1439,8 @@ impl RSTempoHubApp {
                 ui.text(format!("保存配置失败：{err}")).text_size(11.5).text_color(pal().danger);
             }
             ui.separator();
-            ui.row().w_fill().items_center().gap(10).children(|ui| {
-                let _ = ui.canvas(30, 30).paint(|p| gfx::brand_logo(p));
+            ui.row().w_fill().items_center().gap(12).children(|ui| {
+                let _ = ui.canvas(36, 36).paint(|p| gfx::brand_logo(p));
                 ui.column().gap(1).children(|ui| {
                     ui.text(format!("RSTempoHub v{APP_VERSION}")).text_size(13.0).font_semibold().text_color(pal().text_soft);
                     ui.text("仅用于个人学习与研究，与 EDIFIER 官方无关")

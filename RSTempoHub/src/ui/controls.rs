@@ -73,7 +73,8 @@ pub fn big_slider(
     });
 
     if resp.hovered() {
-        ui.set_cursor(CursorIcon::ResizeHorizontal);
+        // 滑动条统一使用手型光标
+        ui.set_cursor(CursorIcon::Pointer);
     }
 
     let mut changed = false;
@@ -262,9 +263,16 @@ pub fn sv_square(ui: &mut Ui, state: &mut PickerState, height: f32) -> bool {
         let mx = pad + state.sat * (w - pad * 2.0);
         let my = pad + (1.0 - state.val) * (h - pad * 2.0);
         let radius = if r.pressed() { 10.5 } else { 9.0 };
+        let luma = 0.299 * (rgb.0 as f32) + 0.587 * (rgb.1 as f32) + 0.114 * (rgb.2 as f32);
         p.rounded(Rect::new(mx - radius, my - radius, radius * 2.0, radius * 2.0), radius, marker);
-        p.circle((mx, my), radius + 1.0, 1.5, black.alpha(0.35));
-        p.circle((mx, my), radius, 2.5, white);
+        if luma > 200.0 {
+            // 白色 / 很浅的颜色：用深色描边，避免在白底角落看不见
+            p.circle((mx, my), radius + 0.5, 2.2, Color::hex(0x111827));
+            p.circle((mx, my), radius - 1.6, 1.4, white);
+        } else {
+            p.circle((mx, my), radius + 1.0, 1.5, black.alpha(0.40));
+            p.circle((mx, my), radius, 2.5, white);
+        }
     });
 
     if resp.hovered() || resp.pressed() {
@@ -315,7 +323,7 @@ pub fn hue_bar(ui: &mut Ui, state: &mut PickerState, height: f32) -> bool {
     });
 
     if resp.hovered() || resp.pressed() {
-        ui.set_cursor(CursorIcon::ResizeHorizontal);
+        ui.set_cursor(CursorIcon::Pointer);
     }
 
     let mut changed = false;

@@ -103,8 +103,8 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UiTheme {
-    #[default]
     Dark,
+    #[default]
     Light,
 }
 
@@ -114,9 +114,15 @@ fn default_mirror() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
-    /// 界面外观模式
+    /// 界面外观模式（默认明亮；只有用户主动切换过才会沿用保存的值）
     #[serde(default)]
     pub theme: UiTheme,
+    /// 用户是否主动选择过外观模式；未选择过时始终使用默认的明亮模式
+    #[serde(default)]
+    pub theme_chosen: bool,
+    /// 点击窗口关闭按钮时隐藏到系统托盘、进入后台继续运行（false 表示直接退出）
+    #[serde(default = "default_true")]
+    pub close_to_minimize: bool,
     /// 连接设备后自动重新应用上次保存的调节项
     #[serde(default = "default_true")]
     pub auto_apply: bool,
@@ -136,7 +142,9 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         AppSettings {
-            theme: UiTheme::Dark,
+            theme: UiTheme::Light,
+            theme_chosen: false,
+            close_to_minimize: true,
             auto_apply: true,
             profiles: BTreeMap::new(),
             custom_colors: Vec::new(),
@@ -166,7 +174,13 @@ impl AppSettings {
     pub fn load() -> AppSettings {
         let path = settings_path();
         match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str::<AppSettings>(&text).unwrap_or_else(|e| {
+            Ok(text) => serde_json::from_str::<AppSettings>(&text).map(|mut s| {
+                // 旧版本设置里可能保存着默认的 dark，但用户从未主动选择过外观：仍使用默认明亮模式
+                if !s.theme_chosen {
+                    s.theme = UiTheme::Light;
+                }
+                s
+            }).unwrap_or_else(|e| {
                 eprintln!("[settings] 解析 {} 失败: {e}，使用默认设置", path.display());
                 AppSettings::default()
             }),

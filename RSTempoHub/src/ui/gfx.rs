@@ -223,14 +223,16 @@ pub fn light_preview(p: &mut Painter<'_>, t: f32, r: u8, g: u8, b: u8, brightnes
     let bright = brightness.clamp(0.0, 1.0);
     let speed = speed.clamp(0.0, 1.0);
 
+    // 深色预览底：白色 / 浅色灯光在明亮主题的浅色卡片上同样清晰可见
+    p.rounded(Rect::new(0.0, 0.0, w, h), 14.0, Color::hex(0x0F1319));
     // 背景光晕
     p.fill_gradient(
-        Rect::new(0.0, 0.0, w, h),
-        16.0,
+        Rect::new(1.0, 1.0, w - 2.0, h - 2.0),
+        13.0,
         GradientShape::Linear(120.0),
         &[
-            ColorStop::new(base.alpha(0.10 + 0.22 * bright), 0.0),
-            ColorStop::new(base.alpha(0.02), 0.65),
+            ColorStop::new(base.alpha(0.22 + 0.30 * bright), 0.0),
+            ColorStop::new(base.alpha(0.06), 0.65),
             ColorStop::new(base.alpha(0.0), 1.0),
         ],
     );

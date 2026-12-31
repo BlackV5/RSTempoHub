@@ -14,8 +14,8 @@ fn main() {
     }
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let ico = fs::read("assets/icon.ico").expect("读取 assets/icon.ico 失败");
-    let rsrc = build_rsrc(&ico);
-    let obj = build_coff(&rsrc);
+    let (rsrc, relocs) = build_rsrc(&ico);
+    let obj = build_coff(&rsrc, &relocs);
     let obj_path = out_dir.join("icon_res.o");
     fs::write(&obj_path, obj).expect("写入图标资源目标文件失败");
     println!("cargo:rustc-link-arg={}", obj_path.display());
@@ -25,8 +25,9 @@ fn align4(v: usize) -> usize {
     (v + 3) & !3
 }
 
-/// 解析 ICO 并生成 PE 资源节内容（资源目录树 + 图标数据 + 图标组）。
-fn build_rsrc(ico: &[u8]) -> Vec<u8> {
+/// 解析 ICO 并生成 PE 资源节内容（资源目录树 + 图标数据 + 图标组），
+/// 同时返回资源数据条目中 `OffsetToData` 字段相对节起点的偏移，供链接器重定位为 RVA。
+fn build_rsrc(ico: &[u8]) -> (Vec<u8>, Vec<usize>) {
     assert!(ico.len() >= 6, "ICO 文件过短");
     let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
     assert!(count > 0, "ICO 中没有图标");
@@ -84,6 +85,7 @@ fn build_rsrc(ico: &[u8]) -> Vec<u8> {
     let grp_blob_off = blob;
     let total = grp_blob_off + grp.len();
     let mut buf = vec![0u8; total];
+    let mut relocs = Vec::with_capacity(n + 1);
 
     let put_u16 = |buf: &mut [u8], off: usize, v: u16| buf[off..off + 2].copy_from_slice(&v.to_le_bytes());
     let put_u32 = |buf: &mut [u8], off: usize, v: u32| buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
@@ -120,6 +122,7 @@ fn build_rsrc(ico: &[u8]) -> Vec<u8> {
         write_dir(&mut buf, lang_dir, &[(0x0409, data_entry as u32, false)]);
         // IMAGE_RESOURCE_DATA_ENTRY
         put_u32(&mut buf, data_entry, icon_blob_offs[i] as u32);
+        relocs.push(data_entry);
         put_u32(&mut buf, data_entry + 4, images[i].size);
         put_u32(&mut buf, data_entry + 8, 0);
         put_u32(&mut buf, data_entry + 12, 0);
@@ -131,23 +134,35 @@ fn build_rsrc(ico: &[u8]) -> Vec<u8> {
     let grp_entry = data_entries_off + n * 16;
     write_dir(&mut buf, type_grp_name_dir_off, &[(0x0409, grp_entry as u32, false)]);
     put_u32(&mut buf, grp_entry, grp_blob_off as u32);
+    relocs.push(grp_entry);
     put_u32(&mut buf, grp_entry + 4, grp.len() as u32);
     put_u32(&mut buf, grp_entry + 8, 0);
     put_u32(&mut buf, grp_entry + 12, 0);
     buf[grp_blob_off..grp_blob_off + grp.len()].copy_from_slice(&grp);
 
-    buf
+    (buf, relocs)
 }
 
 /// 生成只含 `.rsrc` 节的 COFF 目标文件（x86_64）。
-fn build_coff(rsrc: &[u8]) -> Vec<u8> {
-    let mut obj = Vec::with_capacity(60 + rsrc.len());
+///
+/// 资源目录中每个数据条目的 `OffsetToData` 必须是相对映像基址的 RVA，
+/// 因此为这些字段添加 `IMAGE_REL_AMD64_ADDR32NB` 重定位，指向 `.rsrc` 节符号，
+/// 由链接器在放置资源节后填入正确的 RVA（否则图标资源不可用）。
+fn build_coff(rsrc: &[u8], relocs: &[usize]) -> Vec<u8> {
+    let raw_off = 60usize;
+    let raw_size = rsrc.len();
+    let reloc_off = raw_off + align4(raw_size);
+    let reloc_size = relocs.len() * 10;
+    let sym_off = reloc_off + align4(reloc_size);
+    let n_syms = 1usize;
+
+    let mut obj = Vec::with_capacity(sym_off + n_syms * 18 + 4);
     // IMAGE_FILE_HEADER (20 字节)
     obj.extend_from_slice(&0x8664u16.to_le_bytes()); // Machine = AMD64
     obj.extend_from_slice(&1u16.to_le_bytes()); // NumberOfSections
     obj.extend_from_slice(&0u32.to_le_bytes()); // TimeDateStamp
-    obj.extend_from_slice(&0u32.to_le_bytes()); // PointerToSymbolTable
-    obj.extend_from_slice(&0u32.to_le_bytes()); // NumberOfSymbols
+    obj.extend_from_slice(&(sym_off as u32).to_le_bytes()); // PointerToSymbolTable
+    obj.extend_from_slice(&(n_syms as u32).to_le_bytes()); // NumberOfSymbols
     obj.extend_from_slice(&0u16.to_le_bytes()); // SizeOfOptionalHeader
     obj.extend_from_slice(&0u16.to_le_bytes()); // Characteristics
 
@@ -157,14 +172,39 @@ fn build_coff(rsrc: &[u8]) -> Vec<u8> {
     obj.extend_from_slice(&name);
     obj.extend_from_slice(&(rsrc.len() as u32).to_le_bytes()); // VirtualSize
     obj.extend_from_slice(&0u32.to_le_bytes()); // VirtualAddress
-    obj.extend_from_slice(&(rsrc.len() as u32).to_le_bytes()); // SizeOfRawData
-    obj.extend_from_slice(&60u32.to_le_bytes()); // PointerToRawData
-    obj.extend_from_slice(&0u32.to_le_bytes()); // PointerToRelocations
+    obj.extend_from_slice(&(raw_size as u32).to_le_bytes()); // SizeOfRawData
+    obj.extend_from_slice(&(raw_off as u32).to_le_bytes()); // PointerToRawData
+    obj.extend_from_slice(&(reloc_off as u32).to_le_bytes()); // PointerToRelocations
     obj.extend_from_slice(&0u32.to_le_bytes()); // PointerToLinenumbers
-    obj.extend_from_slice(&0u16.to_le_bytes()); // NumberOfRelocations
+    obj.extend_from_slice(&(relocs.len() as u16).to_le_bytes()); // NumberOfRelocations
     obj.extend_from_slice(&0u16.to_le_bytes()); // NumberOfLinenumbers
     // INITIALIZED_DATA | MEM_READ | ALIGN_4BYTES
     obj.extend_from_slice(&0x4030_0040u32.to_le_bytes());
+
+    // 资源节数据
     obj.extend_from_slice(rsrc);
+    while obj.len() < reloc_off {
+        obj.push(0);
+    }
+    // 重定位表：ADDR32NB 指向符号 0（.rsrc 节符号）
+    for off in relocs {
+        obj.extend_from_slice(&(*off as u32).to_le_bytes()); // VirtualAddress
+        obj.extend_from_slice(&0u32.to_le_bytes()); // SymbolTableIndex
+        obj.extend_from_slice(&3u16.to_le_bytes()); // IMAGE_REL_AMD64_ADDR32NB
+    }
+    while obj.len() < sym_off {
+        obj.push(0);
+    }
+    // 符号表：节符号 ".rsrc"
+    let mut sym_name = [0u8; 8];
+    sym_name[..5].copy_from_slice(b".rsrc");
+    obj.extend_from_slice(&sym_name);
+    obj.extend_from_slice(&0u32.to_le_bytes()); // Value
+    obj.extend_from_slice(&1i16.to_le_bytes()); // SectionNumber
+    obj.extend_from_slice(&0u16.to_le_bytes()); // Type
+    obj.push(3); // StorageClass = IMAGE_SYM_CLASS_STATIC
+    obj.push(0); // NumberOfAuxSymbols
+    // 字符串表（长度字段 4 字节）
+    obj.extend_from_slice(&4u32.to_le_bytes());
     obj
 }
